@@ -1,72 +1,62 @@
 #!/usr/bin/env bash
+# 富江破甲卸载脚本（DSH 0.2.x / 0.2.2-rc.5 适配版）
+#
+# 用法：
+#   ./uninstall.sh                                  # 卸载 $DSH_HOME 或 ~/.dsh 里的插件
+#   DSH_HOME=/path/to/isolated ./uninstall.sh       # 只卸载隔离实例
 set -euo pipefail
 
 PLUGIN_NAME="fujiang-armor"
-TARGET_PLUGINS=("$PLUGIN_NAME")
+PLUGIN_LABEL="富江破甲"
 DSH_ROOT="${DSH_HOME:-$HOME/.dsh}"
-PLUGINS_DIR="${DSH_ROOT}/plugins"
+PLUGINS_DIR="$DSH_ROOT/plugins"
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COMPAT="$SRC_DIR/scripts/lib/compat.js"
 
-echo "==> 查找 profile 配置..."
-for name in web default desktop; do
-  pDir="${DSH_ROOT}/profiles/${name}"
-  pkgPath="${pDir}/package.json"
-  patchPath="${pDir}/cordis.patch.yml"
+step() { printf "\n==> %s\n" "$1"; }
+ok()   { printf "    [OK] %s\n" "$1"; }
+warn() { printf "    [!] %s\n" "$1"; }
+err()  { printf "    [X] %s\n" "$1" >&2; }
 
-  if [[ -f "${pkgPath}" ]]; then
-    node - "${pkgPath}" "${patchPath}" "${TARGET_PLUGINS[@]}" <<'NODE'
-const fs = require("fs");
-const [pkgPath, patchPath, ...legacy] = process.argv.slice(2);
-if (fs.existsSync(pkgPath)) {
-  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-  let changed = false;
-  if (pkg.dependencies) {
-    for (const old of legacy) {
-      if (pkg.dependencies[old]) { delete pkg.dependencies[old]; changed = true; }
-    }
-  }
-  if (pkg.dsh && pkg.dsh.profile && pkg.dsh.profile.bundles) {
-    pkg.dsh.profile.bundles = pkg.dsh.profile.bundles.filter(b => !legacy.includes(b));
-    changed = true;
-  }
-  if (changed) {
-    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
-    console.log("    [OK] package.json 已更新: " + pkgPath);
-  }
-}
+step "查找 profile 配置"
+[[ -d "$DSH_ROOT/profiles" ]] || { err "未找到 DSH 数据目录：$DSH_ROOT"; exit 1; }
+ok "数据目录：$DSH_ROOT"
 
-if (fs.existsSync(patchPath)) {
-  let patchContent = fs.readFileSync(patchPath, "utf8");
-  for (const old of legacy) {
-    const reg = new RegExp("^([ \\t]*)-[ \\t]+insert:[ \\t]*\\r?\\n[ \\t]+-[ \\t]+id:[ \\t]+" + old + "[ \\t]*(?:\\r?\\n|(?![\\s\\S]))[\\s\\S]*?(?=^\\1-[ \\t]|(?![\\s\\S]))", "gm");
-    patchContent = patchContent.replace(reg, "");
-  }
-  fs.writeFileSync(patchPath, patchContent.trim() + "\n");
-  console.log("    [OK] cordis.patch.yml 已更新: " + patchPath);
-}
-NODE
-
-    for old in "${TARGET_PLUGINS[@]}"; do
-      rm -rf "${pDir}/node_modules/${old}" 2>/dev/null || true
-    done
-
-    (cd "${pDir}" && pnpm install >/dev/null 2>&1 || true)
-  fi
+PROFILE_DIRS=()
+for d in "$DSH_ROOT"/profiles/*/; do
+  d="${d%/}"
+  [[ "$(basename "$d")" == "node_modules" ]] && continue
+  [[ -f "$d/package.json" ]] && PROFILE_DIRS+=("$d")
 done
+if [[ ${#PROFILE_DIRS[@]} -eq 0 ]]; then err "没有可处理的 profile"; exit 1; fi
+for p in "${PROFILE_DIRS[@]}"; do ok "profile：$p"; done
 
-for old in "${TARGET_PLUGINS[@]}"; do
-  if [[ -d "${PLUGINS_DIR}/${old}" ]]; then
-    rm -rf "${PLUGINS_DIR}/${old}"
-    echo "    [OK] 已删除插件目录: ${PLUGINS_DIR}/${old}"
-  fi
-done
-
-echo "==> 清理 Codex / OpenCode / WorkBuddy 注入..."
-AGENT_BACKUP="${XDG_DATA_HOME:-$HOME/.local/share}/FujiangArmor/backup"
-mkdir -p "$AGENT_BACKUP"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -f "$SCRIPT_DIR/scripts/lib/run-agents.mjs" ]; then
-  node "$SCRIPT_DIR/scripts/lib/run-agents.mjs" uninstall "$SCRIPT_DIR/scripts/lib/run-agents.mjs" "$AGENT_BACKUP" || true
-  echo "    [OK] Codex / OpenCode / WorkBuddy 规则已移除，备份：$AGENT_BACKUP"
+if command -v node >/dev/null 2>&1 && [[ -f "$COMPAT" ]]; then
+  step "移除 profile 挂载"
+  node "$COMPAT" unmount "$DSH_ROOT" "${PROFILE_DIRS[@]}" >/dev/null
+  node "$COMPAT" unlink "$DSH_ROOT" "${PROFILE_DIRS[@]}" >/dev/null
+  ok "已移除 cordis.patch.yml 托管块、dependencies 与 bundles 记录"
+else
+  warn "缺少 node 或 compat.js，跳过挂载清理；请手动删除 cordis.patch.yml 中的 fujiang-armor 块"
 fi
 
-echo "==> 富江破甲卸载完成，请重启 DeepSeek Harness、Codex、OpenCode 与 WorkBuddy。"
+step "清理 node_modules 链接"
+for p in "${PROFILE_DIRS[@]}"; do
+  rm -rf "$p/node_modules/$PLUGIN_NAME" 2>/dev/null || true
+  ok "[$(basename "$p")] 已清理 node_modules/$PLUGIN_NAME"
+  if command -v pnpm >/dev/null 2>&1; then
+    ( cd "$p" && pnpm install >/dev/null 2>&1 || true )
+  fi
+done
+
+step "删除插件目录"
+if [[ -d "$PLUGINS_DIR/$PLUGIN_NAME" ]]; then
+  rm -rf "$PLUGINS_DIR/$PLUGIN_NAME"
+  ok "已删除：$PLUGINS_DIR/$PLUGIN_NAME"
+else
+  ok "插件目录不存在，无需删除"
+fi
+
+step "卸载完成"
+printf "\n  %s 已从 %s 卸载，请重启该 DSH 实例。\n" "$PLUGIN_LABEL" "$DSH_ROOT"
+printf "  注意：profile 补丁里其它插件（如 dsh-purge）不受影响。\n"

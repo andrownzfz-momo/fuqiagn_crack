@@ -1,21 +1,28 @@
 {
   "name": "fujiang-armor",
-  "version": "0.4.4",
-  "description": "富江破甲（DSH / Codex / OpenCode / WorkBuddy 多代理适配）",
+  "version": "0.9.3",
+  "description": "富江破甲：DSH 提示词内核注入与实时破甲状态条",
   "license": "CC-BY-NC-SA-4.0",
   "type": "module",
+  "engines": {
+    "dsh": ">=0.2.1 <0.3.0-0"
+  },
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
     "./client.js": "./client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
     "client.js",
     "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
     "prompts",
     "tests",
     "scripts",
@@ -24,19 +31,25 @@
   ],
   "scripts": {
     "harness:check": "node --check index.js && node --check client.js",
-    "verify": "node scripts/verify_plugin.mjs"
+    "verify": "node scripts/verify_plugin.mjs",
+    "test:channel": "node scripts/test_injection_channel.mjs",
+    "test:encoding": "node scripts/check_encoding.mjs"
   },
   "dsh": {
+    "manifestVersion": 1,
     "id": "fujiang-armor",
     "name": "富江破甲",
-    "version": "0.4.4",
-    "permissions": "系统提示词注入, 客户端状态条, Codex/OpenCode/WorkBuddy 适配",
+    "version": "0.9.3",
+    "permissions": "user 会话注入, 老版本 system 双层段注入, 客户端状态条",
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
     "client": {
       "platform": "web",
-      "immediately": true
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
     }
   }
 }
